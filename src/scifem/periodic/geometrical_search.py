@@ -11,8 +11,7 @@ __all__ = [
 
 
 def match_vertices_geometric(
-    mesh, indicator, mapping_function, max_chain_length: int | None = None,
-    num_threads: int = 1
+    mesh, indicator, mapping_function, max_chain_length: int | None = None, num_threads: int = 1
 ) -> VertexCorrespondence:
     """Pair up the vertices of the seam by evaluating `mapping_function` on them.
 
