@@ -11,7 +11,8 @@ __all__ = [
 
 
 def match_vertices_geometric(
-    mesh, indicator, mapping_function, max_chain_length: int | None = None
+    mesh, indicator, mapping_function, max_chain_length: int | None = None,
+    num_threads: int = 1
 ) -> VertexCorrespondence:
     """Pair up the vertices of the seam by evaluating `mapping_function` on them.
 
@@ -29,7 +30,7 @@ def match_vertices_geometric(
             so needs several passes to carry a corner to its root. Defaults to
             ``mesh.topology.dim``, the number of directions such a mesh can be periodic
             in. Exceeding it raises, which is how a cyclic mapping is caught.
-
+        num_threads: Number of threads to use for the geometric search. Defaults to 1.
     Returns:
         The correspondence :py:mod:`scifem.periodic` rebuilds from.
     """
@@ -61,11 +62,20 @@ def match_vertices_geometric(
     # instead, floored by the rounding error of the coordinates themselves, which grows with
     # distance from the origin.
     _cell_map = mesh.topology.index_map(mesh.topology.dim)
-    _cell_sizes = dolfinx.cpp.mesh.h(
-        mesh._cpp_object,
-        mesh.topology.dim,
-        np.arange(_cell_map.size_local + _cell_map.num_ghosts, dtype=np.int32),
-    )
+    try:
+        _cell_sizes = dolfinx.cpp.mesh.h(
+            mesh._cpp_object,
+            mesh.topology.dim,
+            np.arange(_cell_map.size_local + _cell_map.num_ghosts, dtype=np.int32),
+        )
+    except TypeError:
+        _cell_sizes = dolfinx.cpp.mesh.h(
+            mesh._cpp_object,
+            np.arange(_cell_map.size_local + _cell_map.num_ghosts, dtype=np.int32),
+            mesh.topology.dim,
+            num_threads,
+        )
+
     h_min = comm.allreduce(_cell_sizes.min() if _cell_sizes.size else np.inf, op=MPI.MIN)
     coord_scale = comm.allreduce(
         np.abs(mesh.geometry.x).max() if mesh.geometry.x.size else 0.0, op=MPI.MAX
