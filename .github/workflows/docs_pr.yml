@@ -1,0 +1,23 @@
+name: Build documentation
+
+# Builds the documentation of a pull request against DOLFINx stable and nightly, as
+# deploy_docs.yml would publish it, and uploads the HTML of each as the artifacts `docs-pr-stable`
+# and `docs-pr-nightly`. The tests are left to tests.yml.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: ["stable", "nightly"]
+    uses: ./.github/workflows/build_docs.yml
+    with:
+      label: pr-${{ matrix.label }}
+      ref: ${{ github.sha }}
+      image: ghcr.io/fenics/dolfinx/lab:${{ matrix.label }}
+      asset: docs-pr-${{ matrix.label }}.tar.gz
+      tests: false

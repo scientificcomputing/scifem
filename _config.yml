@@ -41,8 +41,14 @@ sphinx:
   - 'sphinx.ext.intersphinx'
   - "sphinx_codeautolink"
 
+  # Merge config.html_theme_options into the options set by `html` above, not replace them
+  recursive_update: true
   config:
     html_last_updated_fmt: "%b %d, %Y"
+    html_theme_options:
+      # pydata-sphinx-theme puts a search button in a top navbar unless this is
+      # set; sphinx-book-theme >= 1.3 no longer hides it, giving two search bars
+      navbar_persistent: []
     nb_execution_show_tb: True
     bibtex_bibfiles: ["docs/refs.bib"]
     suppress_warnings: ["mystnb.unknown_mime_type"]

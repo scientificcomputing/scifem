@@ -1,52 +1,149 @@
 name: Publish documentation
 
+# The web page has the documentation of main, built against DOLFINx nightly, where its root leads,
+# of the newest release as "stable", and of each older minor release, which the version switcher
+# lists. Each version is built once and its HTML archived in the `docs-archive` release, so a push
+# to main only rebuilds main, and a new tag only builds that tag. A version is only published if
+# its tests pass and every demo runs: otherwise it keeps its archived build.
+# See .github/docs-versions.toml and .github/scripts/docs_site.py.
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
-
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+# Allow one concurrent deployment, without cancelling one that is in progress
 concurrency:
   group: "pages"
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+env:
+  ARCHIVE: docs-archive
+  GH_REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      # The scripts and the list of versions always come from main, also when run for a tag
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: List archived builds
+        run: python3 .github/scripts/docs_site.py archived
+
+      - name: Plan builds
+        id: plan
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: python3 .github/scripts/docs_site.py plan ${TAG:+--tag "$TAG"}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site-plan
+          path: plan.json
+          retention-days: 1
 
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     uses: ./.github/workflows/build_docs.yml
+    with:
+      label: ${{ matrix.label }}
+      ref: ${{ matrix.ref }}
+      image: ${{ matrix.image }}
+      asset: ${{ matrix.asset }}
 
+  assemble:
+    needs: [plan, build]
+    # Publish whatever built: other versions keep their archived build
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    permissions:
+      contents: write # To keep the builds in the docs-archive release
+      pages: read # For the base path of the web page, from configure-pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: site-plan
+
+      # The builds and the marks of failed builds. Nothing matching is fine, but a failed
+      # download stops the deploy.
+      - name: Download fresh builds
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "{docs,failed}-*"
+          path: fresh
+          merge-multiple: true
+
+      # main is archived too, so that a failed nightly build falls back to the last one that built.
+      # A release that failed keeps its mark, so that it isn't built again on every run.
+      - name: Archive fresh builds
+        run: |
+          gh release view "$ARCHIVE" > /dev/null 2>&1 \
+            || gh release create "$ARCHIVE" --prerelease --latest=false \
+                 --title "Documentation archive" \
+                 --notes "Built HTML of each version of the documentation, used to publish the web page. Do not delete."
+          shopt -s nullglob
+          for f in fresh/*.tar.gz fresh/*.failed; do
+            gh release upload "$ARCHIVE" "$f" --clobber
+          done
+          python3 .github/scripts/docs_site.py archived
+
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Assemble site
+        run: |
+          python3 .github/scripts/docs_site.py assemble --used used.txt \
+            --base-path "${{ steps.pages.outputs.base_path }}" fresh site
+
+      - name: Add version switcher
+        run: python3 .github/scripts/docs_site.py inject site
+
+      - name: Remove unused builds from the archive
+        run: |
+          for asset in $(cut -f1 archived.txt); do
+            if ! grep -qxF "$asset" used.txt; then
+              echo "Removing ${asset}"
+              gh release delete-asset "$ARCHIVE" "$asset" --yes
+            fi
+          done
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  # A job of its own: in the job that uploads the Pages artifact, deploy-pages can list the run's
+  # artifacts before the new one shows up, and fail (actions/deploy-pages#451). Re-running this
+  # job alone then deploys the artifact that is already uploaded.
   deploy:
-    needs: build
+    needs: assemble
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-
     runs-on: ubuntu-latest
-
     steps:
-      - name: Download docs artifact
-        # docs artifact is uploaded by build-docs job
-        uses: actions/download-artifact@v8
-        with:
-          name: nightly-docs
-          path: "./public"
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: "./public"
-
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v6
-
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

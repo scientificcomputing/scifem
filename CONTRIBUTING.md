@@ -112,7 +112,7 @@ jupyter-book build -W --keep-going .
 ```
 which will turn warnings into errors.
 
-For reference, please see the [github workflow](https://github.com/scientificcomputing/scifem/blob/main/.github/workflows/deploy_docs.yml) that is used for building the pages.
+For reference, please see the [github workflow](https://github.com/scientificcomputing/scifem/blob/main/.github/workflows/build_docs.yml) that builds each version of the documentation, and the [one](https://github.com/scientificcomputing/scifem/blob/main/.github/workflows/deploy_docs.yml) that puts the versions together and publishes them.
 
 
 ## Need help?

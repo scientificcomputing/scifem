@@ -56,6 +56,7 @@ This package aims to provide some of the functionalities that are missing in FEn
 # Documentation
 
 The [documentation](https://scientificcomputing.github.io/scifem/) has the API reference and runnable examples of the features above.
+It describes `main`, built against DOLFINx nightly. The newest release is always at [`stable`](https://scientificcomputing.github.io/scifem/stable/), and each older minor release from v0.27 onwards has its own version, chosen in the version menu at the bottom right.
 
 # Backwards compatibility
 
@@ -129,6 +130,40 @@ To install the package with `conda` run
 ```bash
 conda install -c conda-forge scifem
 ```
+
+# Releasing
+
+Versions are managed with [bump-my-version](https://callowayproject.github.io/bump-my-version/), configured in `pyproject.toml`. Between releases the version is a development version, `X.Y.Z.devN`; a release drops the suffix. Each bump commits the version change, so start from a clean working tree.
+
+## Releasing the development version
+
+To release the current development version, e.g. `0.28.0.dev0`, and start the next one:
+
+```bash
+bump-my-version bump release --no-tag  # 0.28.0.dev0 -> 0.28.0
+bump-my-version bump minor --no-tag    # 0.28.0 -> 0.29.0.dev0
+```
+
+For a patch release of 0.28, bump `patch` instead of `minor` (`0.28.0 -> 0.28.1.dev0`), then `release` (`0.28.1.dev0 -> 0.28.1`). `bump-my-version show-bump` previews what each bump gives.
+
+## Patch release of the previous version
+
+To release `main` as a patch of the previous release, e.g. `0.27.2` while `main` is at `0.28.0.dev0`, set the version directly and then restore the development version:
+
+```bash
+bump-my-version bump --new-version 0.27.2 --no-tag  # 0.28.0.dev0 -> 0.27.2
+bump-my-version bump minor --no-tag                 # 0.27.2 -> 0.28.0.dev0
+```
+
+This releases everything on `main`, so use it only if `main` holds nothing but fixes since `v0.27.1`. The first bump warns that `0.28.0.dev0` does not match the last tag, `v0.27.1`; this is expected, as development versions are not tagged.
+
+## Tagging
+
+The bumps do not tag. A `v*` tag publishes to PyPI and the documentation, so tag the release commit (`Bump version: 0.28.0.dev0 → 0.28.0`, or `Bump version: 0.28.0.dev0 → 0.27.2`) as `v0.28.0` or `v0.27.2`, for instance by creating a GitHub release from it.
+
+The documentation of a release is published as `stable` once its tests pass and every demo runs. A release whose documentation fails is marked with `docs-vX.Y.Z-<commit>.failed` in the `docs-archive` release and is not built again; delete the mark to retry.
+
+Releasing a new minor version also adds it to `.github/docs-versions.toml`, which pins the DOLFINx image its documentation is built in, copied from the previous minor version; edit that image in the release commit if a newer DOLFINx release should be used. A patch release needs no entry, as each minor version is built from its newest tag.
 
 # Having issues or want to contribute?
 
