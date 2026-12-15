@@ -18,4 +18,4 @@ nightly_image = "ghcr.io/fenics/dolfinx/lab:nightly"
 # that its documentation builds the same way if it has to be built again
 [images]
 "0.27" = "ghcr.io/fenics/dolfinx/lab:v0.11.0"
-"0.28" = "ghcr.io/fenics/dolfinx/lab:v0.11.0"
+"0.28" = "ghcr.io/fenics/dolfinx/lab:v0.12.0"
