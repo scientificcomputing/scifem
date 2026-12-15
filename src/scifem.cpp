@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <basix/finite-element.h>
-#if DOLFINX_VERSION_MINOR >= 13
+#if __has_include(<basix/mdspan.h>)
 #include <basix/mdspan.h>
 #else
 #include <basix/mdspan.hpp>
