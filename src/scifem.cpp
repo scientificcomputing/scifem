@@ -3,7 +3,11 @@
 
 #include <algorithm>
 #include <basix/finite-element.h>
+#if __has_include(<basix/mdspan.h>)
+#include <basix/mdspan.h>
+#else
 #include <basix/mdspan.hpp>
+#endif
 #include <dolfinx/common/IndexMap.h>
 #include <dolfinx/common/version.h>
 #include <dolfinx/fem/DofMap.h>
