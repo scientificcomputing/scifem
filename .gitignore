@@ -180,3 +180,4 @@ _probe*.py
 
 # Interactive scenes the examples export for the gallery
 examples/*.vtksz
+*.vtksz

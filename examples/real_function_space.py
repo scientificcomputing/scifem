@@ -7,9 +7,9 @@
 # This example shows how to use a "real" function space to solve the pure Neumann
 # Poisson problem.
 # With only Neumann data, the solution is unique only up to an additive constant,
-# as adding a constant to $u$ changes neither $\Delta u$ nor $\partial u / \partial n$.
-# We fix that constant by prescribing the mean value of $u$, and enforce this constraint
-# with a Lagrange multiplier that lives in a real function space.
+# because adding a constant to $u$ changes neither $\Delta u$ nor $\partial u / \partial n$.
+# We fix that constant by prescribing the integral of $u$ over $\Omega$, and enforce this
+# constraint with a Lagrange multiplier that lives in a real function space.
 #
 # ## Mathematical formulation
 # ### The pure Neumann problem
@@ -33,7 +33,7 @@
 # \end{aligned}
 # $$
 #
-# The problem above is then equivalent to the constrained minimization problem
+# With this functional, we consider the constrained minimization problem
 #
 # $$
 # \begin{aligned}
@@ -109,7 +109,7 @@
 # \frac{\partial \mathcal{L}}{\partial u}[\delta u] &= \int_\Omega \nabla u^* \cdot \nabla \delta u~\mathrm{d}x + \lambda^* \ell(\delta u) - \int_\Omega f \delta u~\mathrm{d}x - \int_{\partial \Omega} g \delta u~\mathrm{d}s = 0 && \forall~\delta u \in H^1(\Omega), \\
 # \frac{\partial \mathcal{L}}{\partial \lambda}[\delta \lambda] &=\delta \lambda \left(\ell(u^*) - h\right)= 0 && \forall~\delta\lambda\in\mathbb{R}.
 # \end{aligned}
-# $$
+# $$ (real-space-stationarity)
 #
 # The first condition reads $J'(u^*)[\delta u] = -\lambda^* \ell(\delta u)$:
 # the derivative of $J$ is a multiple of the derivative of the constraint, with $-\lambda^*$ as
@@ -144,7 +144,8 @@
 #
 # ```{admonition} Stationary points are saddle points
 # :class: note
-# Conversely, any $(u^*, \lambda^*)$ satisfying these two conditions is a saddle point,
+# Conversely, any $(u^*, \lambda^*)$ satisfying the stationarity conditions
+# {eq}`real-space-stationarity` is a saddle point,
 # because $\mathcal{L}$ is convex in $u$ and linear (hence concave) in $\lambda$:
 # - $\mathcal{L}(\cdot, \lambda^*)$ is a convex quadratic functional, so a vanishing first
 #   variation means that $u^*$ is its global minimizer. This gives the right inequality
@@ -287,7 +288,8 @@ L_compiled = dolfinx.fem.form(L)
 # The block form `a` mirrors the weak formulation: `a00` and `a01` come from the first
 # equation, `a10` from the second, and `None` marks the zero block, because $\lambda$ does not
 # appear in the second equation.
-# Because of this zero block, the assembled matrix is symmetric but indefinite.
+# Because `a01` and `a10` are transposes of each other, the assembled matrix is symmetric,
+# and because of the zero block, it is indefinite.
 # It has positive eigenvalues associated with the minimization in $u$ and a negative
 # eigenvalue associated with the maximization in $\lambda$.
 # This sign pattern is the discrete counterpart of the saddle point.
@@ -418,16 +420,17 @@ print(f"L2 error: {np.sqrt(assemble_scalar(error)):.2e}")
 # We also verify the multiplier against {eq}`real-space-multiplier`.
 # Because the constant function $1$ is in the discrete space $V_h$, testing with $\delta u = 1$
 # is also valid in the discrete problem.
-# Hence, $\lambda_h$ satisfies {eq}`real-space-multiplier` up to round-off, independently of
-# the mesh resolution.
+# Hence, $\lambda_h$ satisfies {eq}`real-space-multiplier` up to round-off and quadrature error,
+# independently of the mesh resolution.
 # Our data come from a manufactured solution and are therefore compatible: both values are
-# zero up to round-off.
+# zero up to round-off, and so is their difference.
 
 # +
 lambda_h = rh.x.array[0]
 volume = assemble_scalar(dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0)) * ufl.dx)
 lambda_expected = assemble_scalar(f * ufl.dx + g * ufl.ds) / volume
 print(f"Multiplier: computed {lambda_h:.2e}, expected {lambda_expected:.2e}")
+print(f"Multiplier difference: {abs(lambda_h - lambda_expected):.2e}")
 # -
 
 # Finally, we plot $u_h$ as a height field over the mesh.
