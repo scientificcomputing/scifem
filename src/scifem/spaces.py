@@ -26,8 +26,8 @@ def create_real_functionspace(
     """
     if fenicsx_compat.at_least("0.11.0"):
         warn(
-            "`create_real_functionspace()` is deprecated and will be removed in a future version."
-            + "Please use `basix.ufl.create_real_element()` instead.",
+            "`create_real_functionspace()` is deprecated and will be removed in a future version. "
+            + "Please use `basix.ufl.real_element()` instead.",
             category=DeprecationWarning,
             stacklevel=2,
         )

@@ -4,32 +4,16 @@
 #
 # License: MIT
 #
-# `````{note}
-# {py:func}`scifem.create_real_functionspace` is deprecated on DOLFINx >=v0.11.0 in favour of
-# {py:func}`basix.ufl.real_element`, which is now the recommended way to build the space
-# below. This example is kept as it stands, using
-# {py:func}`create_real_functionspace<scifem.create_real_functionspace>`, for
-# consistency with older DOLFINx versions that do not have the basix real element.
-#
-# The only thing that changes is how `R` is created. Instead of
-# ````python
-# R = scifem.create_real_functionspace(mesh, value_shape=value_shape)
-# ````
-# on DOLFINx >=v0.11.0 one would write
-# ````python
-# element = basix.ufl.real_element(
-#     mesh.basix_cell(), value_shape=value_shape, dtype=mesh.geometry.x.dtype
-# )
-# R = dolfinx.fem.functionspace(mesh, element)
-# ````
-# `````
-#
-# In this example we will show how to use the "real" function space to solve
-# a singular Poisson problem.
+# This example shows how to use a "real" function space to solve the pure Neumann
+# Poisson problem.
+# With only Neumann data, the solution is unique only up to an additive constant,
+# as adding a constant to $u$ changes neither $\Delta u$ nor $\partial u / \partial n$.
+# We fix that constant by prescribing the mean value of $u$, and enforce this constraint
+# with a Lagrange multiplier that lives in a real function space.
 #
 # ## Mathematical formulation
-#  The problem at hand is:
-# Find $u \in H^1(\Omega)$ such that
+# ### The pure Neumann problem
+# We seek $u \in H^1(\Omega)$ such that
 #
 # $$
 # \begin{aligned}
@@ -39,15 +23,30 @@
 # \end{aligned}
 # $$
 #
-# ### Lagrange multiplier
-# The problem above is equivalent to the constrained minimization problem
+# ### Reformulation as a Lagrange multiplier problem
+# We write the constraint as $\ell(u) = h$, where $\ell$ is the linear functional on
+# $H^1(\Omega)$ defined by
 #
 # $$
 # \begin{aligned}
-#   \min_{u \in H^1(\Omega)}~J(u) &=
-#   \frac{1}{2}\int_\Omega \nabla u \cdot \nabla u~\mathrm{d}x
-#   - \int_\Omega f u~\mathrm{d}x - \int_{\partial \Omega} g u~\mathrm{d}s
-#   \quad \text{subject to} \quad \int_\Omega u~\mathrm{d}x = h.
+#   \ell(u) := \int_\Omega u~\mathrm{d}x.
+# \end{aligned}
+# $$
+#
+# The problem above is then equivalent to the constrained minimization problem
+#
+# $$
+# \begin{aligned}
+#   \min_{u \in H^1(\Omega)}~J(u) \quad \text{subject to} \quad \ell(u) = h,
+# \end{aligned}
+# $$
+#
+# where
+#
+# $$
+# \begin{aligned}
+#   J(u) := \frac{1}{2}\int_\Omega \nabla u \cdot \nabla u~\mathrm{d}x
+#   - \int_\Omega f u~\mathrm{d}x - \int_{\partial \Omega} g u~\mathrm{d}s.
 # \end{aligned}
 # $$
 #
@@ -56,53 +55,127 @@
 #
 # $$
 # \begin{aligned}
-#   \mathcal{L}(u, \lambda) = J(u) + \lambda \left(\int_\Omega u~\mathrm{d}x - h\right).
+#   \mathcal{L}(u, \lambda) := J(u) + \lambda \left(\ell(u) - h\right).
 # \end{aligned}
 # $$
 #
-# The solution is **not** a minimizer of $\mathcal{L}$: as $\mathcal{L}$ is linear in
+# The solution is **not** a minimizer of $\mathcal{L}$: because $\mathcal{L}$ is linear in
 # $\lambda$, it is unbounded below whenever the constraint is violated.
-# Instead, $(u, \lambda)$ is a saddle point of $\mathcal{L}$,
+# Instead, consider the min/max problem
 #
 # $$
 # \begin{aligned}
-#   \min_{u \in H^1(\Omega)}~\max_{\lambda \in \mathbb{R}}~\mathcal{L}(u, \lambda),
+#   \min_{u \in H^1(\Omega)}~\max_{\lambda \in \mathbb{R}}~\mathcal{L}(u, \lambda).
 # \end{aligned}
-# $$
+# $$ (real-space-min-max)
 #
-# where the inner maximum is $J(u)$ if $\int_\Omega u~\mathrm{d}x = h$ and $+\infty$ otherwise,
-# which recovers the constrained problem.
-# The saddle point is a stationary point of $\mathcal{L}$, i.e. the first variations vanish:
+# For a fixed $u$, the inner maximum is
 #
 # $$
 # \begin{aligned}
-# \frac{\partial \mathcal{L}}{\partial u}[\delta u] &= \int_\Omega \nabla u \cdot \nabla \delta u~\mathrm{d}x + \lambda\int_\Omega \delta u~\mathrm{d}x - \int_\Omega f \delta u~\mathrm{d}x - \int_{\partial \Omega} g \delta u~\mathrm{d}s = 0 && \forall~\delta u \in H^1(\Omega), \\
-# \frac{\partial \mathcal{L}}{\partial \lambda}[\delta \lambda] &=\delta \lambda \left(\int_\Omega u~\mathrm{d}x -h\right)= 0 && \forall~\delta\lambda\in\mathbb{R}.
+#   \max_{\lambda \in \mathbb{R}}~\mathcal{L}(u, \lambda) =
+#   \begin{cases}
+#     J(u) & \text{if } \ell(u) = h,\\
+#     +\infty & \text{otherwise},
+#   \end{cases}
+# \end{aligned}
+# $$ (real-space-inner-max)
+#
+# so minimizing {eq}`real-space-inner-max` over $u$ recovers the constrained minimization problem.
+#
+# ### Saddle point conditions
+# The solution $u^*$ of the min/max problem {eq}`real-space-min-max`, together with a suitable
+# multiplier $\lambda^*$, forms a saddle point of $\mathcal{L}$.
+#
+# ```{admonition} Definition: Saddle point
+# A point $(u^*, \lambda^*)$ is a saddle point of $\mathcal{L}$ if
+#
+# $$
+# \begin{aligned}
+#   \mathcal{L}(u^*, \lambda) \leq \mathcal{L}(u^*, \lambda^*) \leq \mathcal{L}(u, \lambda^*)
+#   \qquad \forall~u \in H^1(\Omega),~\lambda \in \mathbb{R},
+# \end{aligned}
+# $$ (real-space-saddle-point)
+#
+# that is, $u^*$ minimizes $\mathcal{L}(\cdot, \lambda^*)$ and $\lambda^*$ maximizes
+# $\mathcal{L}(u^*, \cdot)$.
+# ```
+#
+# Because both are extrema, the first variations of $\mathcal{L}$ vanish at a saddle point
+# $(u^*, \lambda^*)$:
+#
+# $$
+# \begin{aligned}
+# \frac{\partial \mathcal{L}}{\partial u}[\delta u] &= \int_\Omega \nabla u^* \cdot \nabla \delta u~\mathrm{d}x + \lambda^* \ell(\delta u) - \int_\Omega f \delta u~\mathrm{d}x - \int_{\partial \Omega} g \delta u~\mathrm{d}s = 0 && \forall~\delta u \in H^1(\Omega), \\
+# \frac{\partial \mathcal{L}}{\partial \lambda}[\delta \lambda] &=\delta \lambda \left(\ell(u^*) - h\right)= 0 && \forall~\delta\lambda\in\mathbb{R}.
 # \end{aligned}
 # $$
 #
-# The first condition reads $J'(u)[\delta u] = -\lambda \int_\Omega \delta u~\mathrm{d}x$:
-# the derivative of $J$ is a multiple of the derivative of the constraint, with $-\lambda$ as
-# the coefficient. In particular, $J'(u)[\delta u] = 0$ for every variation that preserves the
-# constraint ($\int_\Omega \delta u~\mathrm{d}x = 0$).
+# The first condition reads $J'(u^*)[\delta u] = -\lambda^* \ell(\delta u)$:
+# the derivative of $J$ is a multiple of the derivative of the constraint, with $-\lambda^*$ as
+# the coefficient. In particular, $J'(u^*)[\delta u] = 0$ for every variation that preserves the
+# constraint, that is, for every $\delta u$ with $\ell(\delta u) = 0$.
 # The second condition is the constraint itself.
 #
-# We write the weak formulation:
+# The constant variation $\delta u = 1$ does not preserve the constraint, because
+# $\ell(1) = \vert\Omega\vert \neq 0$, and testing the first condition with it shows what the
+# multiplier means. Because $\nabla \delta u = 0$, we obtain
 #
 # $$
 # \begin{aligned}
-# \int_\Omega \nabla u \cdot \nabla \delta u~\mathrm{d}x + \int_\Omega \lambda \delta u~\mathrm{d}x &= \int_\Omega f \delta u~\mathrm{d}x + \int_{\partial \Omega} g \delta u~\mathrm{d}s\\
-# \int_\Omega u \delta \lambda~\mathrm{d}x &= h \delta \lambda .
+#   \lambda^* = \frac{1}{\vert\Omega\vert}\left(\int_\Omega f~\mathrm{d}x
+#   + \int_{\partial\Omega} g~\mathrm{d}s\right).
+# \end{aligned}
+# $$ (real-space-multiplier)
+#
+# Together, the two cases cover all variations, because every $\delta u \in H^1(\Omega)$
+# splits into a part that preserves the constraint and a constant:
+# $\delta u = \left(\delta u - \ell(\delta u)/\vert\Omega\vert\right) + \ell(\delta u)/\vert\Omega\vert$.
+# The first condition is therefore equivalent to $J'(u^*)$ vanishing on all variations that
+# preserve the constraint, together with {eq}`real-space-multiplier` for $\lambda^*$.
+#
+# By the divergence theorem, the original problem has a solution only if the data satisfy the
+# compatibility condition $\int_\Omega f~\mathrm{d}x + \int_{\partial\Omega} g~\mathrm{d}s = 0$.
+# The multiplier therefore measures how far the data are from being compatible:
+# $\lambda^* = 0$ for compatible data, and otherwise $u^*$ solves $-\Delta u^* = f - \lambda^*$,
+# where subtracting the constant $\lambda^*$ restores compatibility.
+# We use {eq}`real-space-multiplier` to verify the computed multiplier in
+# {ref}`real-space-post-processing`.
+#
+# ```{admonition} Stationary points are saddle points
+# :class: note
+# Conversely, any $(u^*, \lambda^*)$ satisfying these two conditions is a saddle point,
+# because $\mathcal{L}$ is convex in $u$ and linear (hence concave) in $\lambda$:
+# - $\mathcal{L}(\cdot, \lambda^*)$ is a convex quadratic functional, so a vanishing first
+#   variation means that $u^*$ is its global minimizer. This gives the right inequality
+#   in {eq}`real-space-saddle-point`.
+# - The second condition gives $\ell(u^*) = h$, so $\mathcal{L}(u^*, \lambda) = J(u^*)$
+#   for every $\lambda$. The left inequality in {eq}`real-space-saddle-point` therefore
+#   holds with equality.
+# ```
+#
+# ### Weak formulation
+# With the stars dropped from the saddle point conditions, we obtain the weak formulation:
+# find $(u, \lambda) \in H^1(\Omega)\times\mathbb{R}$ such that
+#
+# $$
+# \begin{aligned}
+# \int_\Omega \nabla u \cdot \nabla \delta u~\mathrm{d}x + \lambda \int_\Omega \delta u~\mathrm{d}x &= \int_\Omega f \delta u~\mathrm{d}x + \int_{\partial \Omega} g \delta u~\mathrm{d}s && \forall~\delta u \in H^1(\Omega),\\
+# \delta \lambda \int_\Omega u~\mathrm{d}x &= \delta \lambda h && \forall~\delta\lambda\in\mathbb{R}.
 # \end{aligned}
 # $$
 #
-# where we have moved $\delta\lambda$ into the integral as it is a spatial constant.
+# Here $\lambda$ and $\delta\lambda$ are real numbers, not functions on $\Omega$.
+# In the implementation below, they are represented by functions in the real function space,
+# that is, a space of functions that take the same value everywhere in $\Omega$.
+# Because of that, UFL lets us write the terms as integrands; for example,
+# `ufl.inner(u, dl) * ufl.dx` equals $\delta\lambda\int_\Omega u~\mathrm{d}x$.
 
 # ## Implementation
-# We start by import the necessary modules
-# ```{admonition} Clickable functions/classes
-# Note that for the modules imported in this example, you can click on the function/class
-# name to be redirected to the corresponding documentation page.
+# We start by importing the necessary modules.
+# ```{admonition} Clickable functions and classes
+# For the modules imported in this example, you can click on the name of a function or class
+# to go to its documentation page.
 # ```
 
 # +
@@ -118,20 +191,21 @@ import ufl
 import pyvista
 # -
 
-# We start by creating the domain using {py:mod}`dolfinx` and derive the source terms
-# $f$, $g$ and $h$ from our manufactured solution using {py:mod}`ufl`.
-# For this example we will use the following exact solution
+# Next, we create the domain with {py:mod}`dolfinx`: the unit square, divided into
+# $N \times N$ squares, each split into two triangles.
+# On this mesh, we use first-order Lagrange elements for $u$.
+# We derive the data $f$, $g$, and $h$ with {py:mod}`ufl` from the manufactured solution
 #
 # $$
 # \begin{aligned}
-#   u_{exact}(x, y) = 0.3y^2 + \sin(2\pi x).
+#   u_{\mathrm{exact}}(x, y) := 0.3y^2 + \sin(2\pi x).
 # \end{aligned}
 # $$
 
 # +
-M = 20
+N = 20
 mesh = dolfinx.mesh.create_unit_square(
-    MPI.COMM_WORLD, M, M, dolfinx.mesh.CellType.triangle, dtype=np.float64
+    MPI.COMM_WORLD, N, N, dolfinx.mesh.CellType.triangle, dtype=np.float64
 )
 V = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
 
@@ -148,19 +222,36 @@ h = assemble_scalar(u_exact(x) * ufl.dx)
 
 # -
 
-# ### Creating the real function space and mixed space
-# We then create the Lagrange multiplier space using {py:func}`scifem.create_real_functionspace`.
-# This creates a {py:class}`dolfinx.fem.FunctionSpace` with a single degree of freedom (constant) over the whole domain.
+# ### Creating the real function space and the mixed function space
+# For the Lagrange multiplier, we create the real function space with
+# {py:func}`scifem.create_real_functionspace`.
+# The result is a {py:class}`dolfinx.fem.FunctionSpace` with a single degree of freedom,
+# which represents a constant over the whole domain.
+#
+# `````{note}
+# {py:func}`scifem.create_real_functionspace` is deprecated on DOLFINx >=v0.11.0 in favor of
+# {py:func}`basix.ufl.real_element`, which is now the recommended way to build this space.
+# This example keeps {py:func}`create_real_functionspace<scifem.create_real_functionspace>`
+# for consistency with older DOLFINx versions that do not have the basix real element.
+#
+# The only thing that changes is how `R` is created. Instead of the line below,
+# on DOLFINx >=v0.11.0 one would write
+# ````python
+# element = basix.ufl.real_element(mesh.basix_cell(), dtype=mesh.geometry.x.dtype)
+# R = dolfinx.fem.functionspace(mesh, element)
+# ````
+# `````
 
 R = create_real_functionspace(mesh)
 
-# Next, we can create a mixed-function space for our problem
+# Next, we combine $V$ and $R$ into a mixed function space.
 #
 # ```{admonition} Note on DOLFINx versions
-# The API for creating blocked problems in DOLFINx has vastly improved over the last few versions.
-# It is recommended to use DOLFINx v0.9.0 or later, where one can use {py:class}`ufl.MixedFunctionSpace`
-# to create a mixed-space of `M` number of spaces. One can then use {py:func}`ufl.TrialFunctions`
-# and {py:func}`ufl.TestFunctions` as one would do with a {py:func}`basix.ufl.mixed_element`.
+# The API for block problems in DOLFINx has changed considerably over the last few versions.
+# We recommend DOLFINx v0.9.0 or later, where {py:class}`ufl.MixedFunctionSpace` combines any
+# number of function spaces into a mixed function space.
+# As with a {py:func}`basix.ufl.mixed_element`, one can then call {py:func}`ufl.TrialFunctions`
+# and {py:func}`ufl.TestFunctions` on it.
 # ```
 
 if Version(dolfinx.__version__) == Version("0.8.0"):
@@ -176,7 +267,7 @@ else:
     raise RuntimeError("Unsupported version of dolfinx")
 
 # ### Defining and assembling the variational problem
-# We can now define the variational problem
+# We now define the weak formulation as a block form.
 
 # +
 zero = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
@@ -193,10 +284,17 @@ a_compiled = dolfinx.fem.form(a)
 L_compiled = dolfinx.fem.form(L)
 # -
 
-# Note that we have defined the variational form in a block form, and
-# that we have not included $h$ in the variational form. We will enforce this
-# once we have assembled the right hand side vector.
-# We can now assemble the matrix and vector using {py:func}`dolfinx.fem.petsc.assemble_matrix`
+# The block form `a` mirrors the weak formulation: `a00` and `a01` come from the first
+# equation, `a10` from the second, and `None` marks the zero block, because $\lambda$ does not
+# appear in the second equation.
+# Because of this zero block, the assembled matrix is symmetric but indefinite.
+# It has positive eigenvalues associated with the minimization in $u$ and a negative
+# eigenvalue associated with the maximization in $\lambda$.
+# This sign pattern is the discrete counterpart of the saddle point.
+#
+# The constraint value $h$ is not part of the block form.
+# We insert it once the right-hand side vector is assembled.
+# We assemble the matrix and vector with {py:func}`dolfinx.fem.petsc.assemble_matrix`
 # and {py:func}`dolfinx.fem.petsc.assemble_vector`.
 
 if Version(dolfinx.__version__) < Version("0.10.0"):
@@ -206,11 +304,13 @@ else:
 A.assemble()
 
 
-# In DOLFINx>=v0.10.0, the `assemble_vector` function for blocked spaces has been rewritten to reflect how
-# it works for standard assembly and `nest` assembly. This means that lifting is applied manually.
-# In this case, with no Dirichlet BC, we could skip those steps.
-# However, for clarity we include them here.
+# In DOLFINx v0.10.0 and later, {py:func}`dolfinx.fem.petsc.assemble_vector` treats block forms
+# the same way as standard and `nest` assembly.
+# As a result, lifting must be applied manually.
+# Because this problem has no Dirichlet boundary conditions, we could skip the lifting step,
+# but we include it for clarity.
 
+# +
 bcs = []
 
 
@@ -219,27 +319,29 @@ if Version(dolfinx.__version__) < Version("0.10.0"):
 else:
     b = dolfinx.fem.petsc.assemble_vector(L_compiled, kind="mpi")
     apply_lifting_and_set_bc(b, a_compiled, bcs=bcs)
+# -
 
-# Next, we modify the second part of the block to contain `h`
-# We start by enforcing the multiplier constraint $h$ by modifying the right hand side vector.
-# On the main branch, this is greatly simplified
+# Next, we modify the second block of the right-hand side vector to contain the constraint
+# value $h$.
+# In newer versions of DOLFINx (v0.10.0 and later), this is done with
+# {py:func}`dolfinx.fem.petsc.assign`.
+# Older versions need direct access to the local sub-vectors.
 
 # +
 uh = dolfinx.fem.Function(V, name="u")
 
 if Version(dolfinx.__version__) >= Version("0.10.0"):
-    # We start by inserting the value in the real space
+    # Store h in a function in the real function space
     rh = dolfinx.fem.Function(R)
     rh.x.array[0] = h
-    # Next we need to add this value to the existing right hand side vector.
-    # Therefore we create assign 0s to the primal space
+    # Set the primal part to zero, so that only h is added to the right-hand side vector
     b_real_space = b.duplicate()
     uh.x.array[:] = 0
-    # Transfer the data to `b_real_space`
+    # Copy both parts into `b_real_space`
     dolfinx.fem.petsc.assign([uh, rh], b_real_space)
-    # And accumulate the values in the right hand side vector
+    # Add the values to the right-hand side vector
     b.axpy(1, b_real_space)
-    # We destroy the temporary work vector after usage
+    # Destroy the temporary work vector
     b_real_space.destroy()
 else:
     from dolfinx.cpp.la.petsc import scatter_local_vectors, get_local_vectors
@@ -259,7 +361,9 @@ else:
 # -
 
 # ### Solving the linear system
-# We can now solve the linear system using {py:mod}`petsc4py`.
+# We solve the linear system with {py:mod}`petsc4py`.
+# Because the block matrix is indefinite, the conjugate gradient method does not apply,
+# and we use a direct solver (LU factorization with MUMPS).
 
 # +
 ksp = PETSc.KSP().create(mesh.comm)
@@ -278,34 +382,56 @@ ksp.solve(b, xh)
 xh.ghostUpdate(addv=PETSc.InsertMode.INSERT, mode=PETSc.ScatterMode.FORWARD)
 # -
 
-# Finally, we extract the solution u from the blocked system and compute the error
+# We extract the solution $u_h$ and the multiplier $\lambda_h$ from the block system.
 
 uh = dolfinx.fem.Function(V, name="u")
 if Version(dolfinx.__version__) >= Version("0.10.0"):
     dolfinx.fem.petsc.assign(xh, [uh, rh])
 else:
+    rh = dolfinx.fem.Function(R)
     x_local = get_local_vectors(xh, maps)
     uh.x.array[: len(x_local[0])] = x_local[0]
     uh.x.scatter_forward()
+    rh.x.array[: len(x_local[1])] = x_local[1]
+rh.x.scatter_forward()
 
-# We destroy all PETSc objects
+# We destroy the PETSc objects, which are no longer needed.
 
 b.destroy()
 xh.destroy()
 A.destroy()
 ksp.destroy()
 
+# (real-space-post-processing)=
 # ### Post-processing
-# Finally, we compare our approximate solution with the exact solution
-# by computing the $L^2(\Omega)$ error.
-# We use the convenience function {py:func}`scifem.assemble_scalar` to compute the error.
+# To check the solution, we compute the $L^2(\Omega)$ error between $u_h$ and the exact
+# solution with the convenience function {py:func}`scifem.assemble_scalar`.
 
 
 diff = uh - u_exact(x)
 error = ufl.inner(diff, diff) * ufl.dx
 print(f"L2 error: {np.sqrt(assemble_scalar(error)):.2e}")
 
-# We can now plot the solution
+# For first-order Lagrange elements, the $L^2(\Omega)$ error decreases quadratically with the
+# mesh size, so doubling $N$ should reduce the printed error by a factor of about four.
+#
+# We also verify the multiplier against {eq}`real-space-multiplier`.
+# Because the constant function $1$ is in the discrete space $V_h$, testing with $\delta u = 1$
+# is also valid in the discrete problem.
+# Hence, $\lambda_h$ satisfies {eq}`real-space-multiplier` up to round-off, independently of
+# the mesh resolution.
+# Our data come from a manufactured solution and are therefore compatible: both values are
+# zero up to round-off.
+
+# +
+lambda_h = rh.x.array[0]
+volume = assemble_scalar(dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0)) * ufl.dx)
+lambda_expected = assemble_scalar(f * ufl.dx + g * ufl.ds) / volume
+print(f"Multiplier: computed {lambda_h:.2e}, expected {lambda_expected:.2e}")
+# -
+
+# Finally, we plot $u_h$ as a height field over the mesh.
+# The wireframe shows the flat mesh, and the surface shows the mesh displaced by $u_h$.
 
 # +
 vtk_mesh = dolfinx.plot.vtk_mesh(V)
