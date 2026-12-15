@@ -11,4 +11,4 @@ message: "If you use this software, please cite it using the metadata from this 
 repository-code: https://github.com/scientificcomputing/scifem
 title: "scifem: Scientific Computing Tools for Finite Element Methods"
 type: software
-version: v0.28.0.dev0
+version: v0.28.0
