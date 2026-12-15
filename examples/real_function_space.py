@@ -32,58 +32,68 @@
 # Find $u \in H^1(\Omega)$ such that
 #
 # $$
-# \begin{align}
+# \begin{aligned}
 # -\Delta u &= f \quad \text{in } \Omega, \\
 # \frac{\partial u}{\partial n} &= g \quad \text{on } \partial \Omega, \\
-# \int_\Omega u &= h.
-# \end{align}
+# \int_\Omega u~\mathrm{d}x &= h.
+# \end{aligned}
 # $$
 #
 # ### Lagrange multiplier
-# We start by considering the equivalent optimization problem:
-# Find $u \in H^1(\Omega)$ such that
+# The problem above is equivalent to the constrained minimization problem
 #
 # $$
-# \begin{align}
-#   \mathop{\mathrm{arg\,min}}_{u \in H^1(\Omega)}~J(u) =
-#   \mathop{\mathrm{arg\,min}}_{u \in H^1(\Omega)}~\frac{1}{2}\int_\Omega \vert \nabla u \cdot \nabla u \vert \mathrm{d}x
-#   - \int_\Omega f u \mathrm{d}x - \int_{\partial \Omega} g u \mathrm{d}s,
-# \end{align}
+# \begin{aligned}
+#   \min_{u \in H^1(\Omega)}~J(u) &=
+#   \frac{1}{2}\int_\Omega \nabla u \cdot \nabla u~\mathrm{d}x
+#   - \int_\Omega f u~\mathrm{d}x - \int_{\partial \Omega} g u~\mathrm{d}s
+#   \quad \text{subject to} \quad \int_\Omega u~\mathrm{d}x = h.
+# \end{aligned}
 # $$
 #
-# such that
+# We enforce the constraint with a Lagrange multiplier $\lambda\in\mathbb{R}$
+# and define the Lagrangian
 #
 # $$
-# \begin{align}
-#   \int_\Omega u = h.
-# \end{align}
+# \begin{aligned}
+#   \mathcal{L}(u, \lambda) = J(u) + \lambda \left(\int_\Omega u~\mathrm{d}x - h\right).
+# \end{aligned}
 # $$
 #
-# We introduce a Lagrange multiplier $\lambda$ to enforce the constraint:
+# The solution is **not** a minimizer of $\mathcal{L}$: as $\mathcal{L}$ is linear in
+# $\lambda$, it is unbounded below whenever the constraint is violated.
+# Instead, $(u, \lambda)$ is a saddle point of $\mathcal{L}$,
 #
 # $$
-# \begin{align}
-#   \mathop{\mathrm{arg\,min}}_{u \in H^1(\Omega), \lambda\in \mathbb{R}}~\mathcal{L}(u, \lambda) =
-#   \mathop{\mathrm{arg\,min}}_{u \in H^1(\Omega), \lambda\in \mathbb{R}} J(u) + \lambda (\int_\Omega u \mathrm{d}x-h).
-# \end{align}
+# \begin{aligned}
+#   \min_{u \in H^1(\Omega)}~\max_{\lambda \in \mathbb{R}}~\mathcal{L}(u, \lambda),
+# \end{aligned}
 # $$
 #
-# We then compute the optimality conditions for the problem above
+# where the inner maximum is $J(u)$ if $\int_\Omega u~\mathrm{d}x = h$ and $+\infty$ otherwise,
+# which recovers the constrained problem.
+# The saddle point is a stationary point of $\mathcal{L}$, i.e. the first variations vanish:
 #
 # $$
-# \begin{align}
-# \frac{\partial \mathcal{L}}{\partial u}[\delta u] &= \int_\Omega \nabla u \cdot \nabla \delta u \mathrm{d}x + \lambda\int \delta u \mathrm{d}x - \int_\Omega f \delta u ~\mathrm{d}x - \int_{\partial \Omega} g \delta u~\mathrm{d}s = 0, \\
-# \frac{\partial \mathcal{L}}{\partial \lambda}[\delta \lambda] &=\delta \lambda (\int_\Omega u \mathrm{d}x -h)= 0.
-# \end{align}
+# \begin{aligned}
+# \frac{\partial \mathcal{L}}{\partial u}[\delta u] &= \int_\Omega \nabla u \cdot \nabla \delta u~\mathrm{d}x + \lambda\int_\Omega \delta u~\mathrm{d}x - \int_\Omega f \delta u~\mathrm{d}x - \int_{\partial \Omega} g \delta u~\mathrm{d}s = 0 && \forall~\delta u \in H^1(\Omega), \\
+# \frac{\partial \mathcal{L}}{\partial \lambda}[\delta \lambda] &=\delta \lambda \left(\int_\Omega u~\mathrm{d}x -h\right)= 0 && \forall~\delta\lambda\in\mathbb{R}.
+# \end{aligned}
 # $$
+#
+# The first condition reads $J'(u)[\delta u] = -\lambda \int_\Omega \delta u~\mathrm{d}x$:
+# the derivative of $J$ is a multiple of the derivative of the constraint, with $-\lambda$ as
+# the coefficient. In particular, $J'(u)[\delta u] = 0$ for every variation that preserves the
+# constraint ($\int_\Omega \delta u~\mathrm{d}x = 0$).
+# The second condition is the constraint itself.
 #
 # We write the weak formulation:
 #
 # $$
-# \begin{align}
-# \int_\Omega \nabla u \cdot \nabla \delta u~\mathrm{d}x + \int_\Omega \lambda \delta u~\mathrm{d}x &= \int_\Omega f \delta u~\mathrm{d}x + \int_{\partial \Omega} g v \mathrm{d}s\\
-# \int_\Omega u \delta \lambda  \mathrm{d}x &= h \delta \lambda .
-# \end{align}
+# \begin{aligned}
+# \int_\Omega \nabla u \cdot \nabla \delta u~\mathrm{d}x + \int_\Omega \lambda \delta u~\mathrm{d}x &= \int_\Omega f \delta u~\mathrm{d}x + \int_{\partial \Omega} g \delta u~\mathrm{d}s\\
+# \int_\Omega u \delta \lambda~\mathrm{d}x &= h \delta \lambda .
+# \end{aligned}
 # $$
 #
 # where we have moved $\delta\lambda$ into the integral as it is a spatial constant.
@@ -113,9 +123,9 @@ import pyvista
 # For this example we will use the following exact solution
 #
 # $$
-# \begin{align}
+# \begin{aligned}
 #   u_{exact}(x, y) = 0.3y^2 + \sin(2\pi x).
-# \end{align}
+# \end{aligned}
 # $$
 
 # +
