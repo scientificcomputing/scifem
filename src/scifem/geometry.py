@@ -72,9 +72,11 @@ def closest_point_projection(
         tol_x: Tolerance for changes between iterates in the reference coordinates.
             If None, uses the square root of machine precision.
         tol_grad: Tolerance for determination based on the gradient norm.
-            The gradient is scaled by the Jacobian to account for stretching.
+            The gradient is compared with the squared Frobenius norm of the Jacobian,
+            such that the tolerance is relative to the cell size.
         tol_dist: Tolerance used to determine if the projected point is close enough to
-            the target point to stop optimization.
+            the target point to stop optimization. This is an absolute distance, in the
+            length unit of the mesh.
         max_iter: int, the maximum number of iterations for the projected gradient method.
         max_ls_iter: int, the maximum number of line search iterations.
         num_threads: int, the number of threads to use for parallel projection.
@@ -84,6 +86,8 @@ def closest_point_projection(
         and reference coordinates for each cell to each target point.
     """
     xdtype = mesh.geometry.x.dtype
+    if tol_x is None:
+        tol_x = float(np.sqrt(np.finfo(xdtype).eps))
     if xdtype == np.float64:
         return closest_point_projection_float64(
             mesh._cpp_object,
@@ -143,9 +147,11 @@ def _closest_point_projection(
         tol_x: Tolerance for changes between iterates in the reference coordinates.
             If None, uses the square root of machine precision.
         tol_grad: Tolerance for determination based on the gradient norm.
-            The gradient is scaled by the Jacobian to account for stretching.
+            The gradient is compared with the squared Frobenius norm of the Jacobian,
+            such that the tolerance is relative to the cell size.
         tol_dist: Tolerance used to determine if the projected point is close enough to
-            the target point to stop optimization.
+            the target point to stop optimization. This is an absolute distance, in the
+            length unit of the mesh.
         max_iter: int, the maximum number of iterations for the projected gradient method.
         max_ls_iter: int, the maximum number of line search iterations.
 
@@ -154,9 +160,7 @@ def _closest_point_projection(
         and reference coordinates for each cell to each target point.
     """
     dtype = mesh.geometry.x.dtype
-    eps = np.finfo(dtype).eps
-    tol_x = np.sqrt(eps) if tol_x is None else tol_x
-    roundoff_tol = 100 * eps
+    tol_x = float(np.sqrt(np.finfo(dtype).eps)) if tol_x is None else tol_x
 
     # Extract scalar element of mesh
     ufl_domain = mesh.ufl_domain()
@@ -202,6 +206,7 @@ def _closest_point_projection(
         target_point = target_point[: mesh.geometry.dim]
         coord = coord.reshape(-1, mesh.geometry.dim)
         x_k = initial_guess.copy()
+        alpha = 0.0
 
         for k in range(max_iter):
             x_old = x_k.copy()
@@ -212,27 +217,28 @@ def _closest_point_projection(
             # Push forward to physical space
             surface_point = np.dot(tab[0, 0, :], coord)
 
-            # Compute current objective function
             diff = surface_point - target_point
-            current_dist_sq = 0.5 * np.dot(diff, diff)
             # Compute the gradient in reference coordinates using the Jacobian (tangent vectors)
             tangents = np.dot(tab[1 : tdim + 1, 0, :], coord)
             g = np.dot(tangents, diff)
 
-            # Check for convergence in gradient norm, scaled by the Jacobian to account
-            # for stretching of the reference space
-            jac_norm = np.linalg.norm(tangents)
-
-            # mypy infers max(np.floating, float) as a comparison protocol, not a number
-            scaled_tol_grad = tol_grad * max(jac_norm, 1.0)  # type: ignore[operator]
-            if np.linalg.norm(g) < scaled_tol_grad:
+            # Check for convergence in gradient norm. Both the gradient and the squared
+            # Jacobian norm scale with the square of the cell size, which makes the check
+            # independent of the length unit of the mesh.
+            # The check includes equality, as both are zero if the Jacobian is.
+            jac_norm_sq = np.sum(tangents**2)
+            if np.linalg.norm(g) <= tol_grad * jac_norm_sq:
                 break
 
             # 3. Goldstein-Polyak-Levitin Projected Line Search
             # Bertsekas (1976) Eq. (14) - Armijo Rule along the Projection Arc
             sigma = 0.1  # Sufficient decrease parameter (0 < sigma < 0.5)
             beta = 0.5  # Reduction factor (0 < beta < 1)
-            alpha = 1.0  # Initial step size
+            # The first step is 1 / |J|_F^2, as the gradient scales with the square of the cell
+            # size. It is at most 1 / lambda_max(J^T J), and thus short enough on an affine cell.
+            # Later steps start from twice the last accepted one, to use longer steps wherever
+            # the cell admits them.
+            alpha = 1 / jac_norm_sq if k == 0 else 2 * alpha
 
             target_reached = False
             for li in range(max_ls_iter):
@@ -245,7 +251,8 @@ def _closest_point_projection(
                 # Evaluate distance at the projected point
                 tab_new = element.tabulate(0, x_new.reshape(1, tdim))
                 S_new = np.dot(tab_new[0, 0, :], coord)
-                new_dist_sq = 0.5 * np.dot(S_new - target_point, S_new - target_point)
+                diff_new = S_new - target_point
+                new_dist_sq = 0.5 * np.dot(diff_new, diff_new)
                 if new_dist_sq < 0.5 * tol_dist**2:
                     # We are close enough to the target point, no need for further line search
                     target_reached = True
@@ -254,8 +261,16 @@ def _closest_point_projection(
                 # Bertsekas Eq. (14) condition:
                 # f(x_new) <= f(x_k) + sigma * grad_f(x_k)^T * (x_new - x_k)
                 # Note: g is grad_f(x_k)
-                if new_dist_sq <= current_dist_sq + sigma * np.dot(g, actual_step) + roundoff_tol:
+                # The change f(x_new) - f(x_k) is computed from the displacement of the surface
+                # point, as the difference between the two squared distances is lost in round-off
+                # when it is small compared to the distances themselves.
+                change = 0.5 * np.dot(S_new - surface_point, diff_new + diff)
+                if change <= sigma * np.dot(g, actual_step):
                     # Condition satisfied
+                    break
+
+                # A step shorter than tol_x is always accepted, as it ends the iterations below
+                if np.linalg.norm(actual_step) < tol_x:
                     break
 
                 # Reduction step (Backtracking)
