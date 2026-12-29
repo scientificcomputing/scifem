@@ -8,6 +8,7 @@
 #else
 #include <basix/mdspan.hpp>
 #endif
+#include <cmath>
 #include <dolfinx/common/IndexMap.h>
 #include <dolfinx/common/version.h>
 #include <dolfinx/fem/DofMap.h>
