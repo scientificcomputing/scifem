@@ -164,13 +164,14 @@ def test_2D_manifold(order, num_threads):
     np.testing.assert_allclose(result, closest_point, atol=tol_dist)
     np.testing.assert_allclose(ref_coords, closest_ref, atol=10 * tol_x)
 
-    # Check that scipy and our implementation give similar distances,
-    # allowing for some tolerance due to different optimization methods
+    # Check that our implementation does not end up further away than scipy, allowing for
+    # some tolerance due to different optimization methods. It can end up closer, as there
+    # might be several local minima on a curved cell.
     diff_scifem = closest_point - points
     dist_scifem = 0.5 * np.sum(diff_scifem**2, axis=1)
     diff_scipy = result_scipy - points
     dist_scipy = 0.5 * np.sum(diff_scipy**2, axis=1)
-    np.testing.assert_allclose(dist_scifem, dist_scipy, atol=50 * tol_dist, rtol=1e-6)
+    assert np.all(dist_scifem <= dist_scipy * (1 + 1e-6) + 50 * tol_dist)
 
     for coord in closest_ref:
         # Check that we are within the bounds of the simplex
@@ -238,13 +239,14 @@ def test_3D_curved_cell(order, num_threads):
     np.testing.assert_allclose(result, closest_point, atol=tol_dist)
     np.testing.assert_allclose(ref_coords, closest_ref, atol=10 * tol_x)
 
-    # Check that scipy and our implementation give similar distances,
-    # allowing for some tolerance due to different optimization methods
+    # Check that our implementation does not end up further away than scipy, allowing for
+    # some tolerance due to different optimization methods. It can end up closer, as there
+    # might be several local minima on a curved cell.
     diff_scifem = closest_point - points
     dist_scifem = 0.5 * np.sum(diff_scifem**2, axis=1)
     diff_scipy = result_scipy - points
     dist_scipy = 0.5 * np.sum(diff_scipy**2, axis=1)
-    np.testing.assert_allclose(dist_scifem, dist_scipy, atol=50 * tol_dist, rtol=1e-6)
+    assert np.all(dist_scifem <= dist_scipy * (1 + 1e-6) + 50 * tol_dist)
 
     for coord in closest_ref:
         # Check that we are within the bounds of the simplex
@@ -304,15 +306,121 @@ def test_1D_manifold(order, num_threads):
     np.testing.assert_allclose(result, closest_point, atol=tol_dist)
     np.testing.assert_allclose(ref_coords, closest_ref, atol=10 * tol_x)
 
-    # Check that scipy and our implementation give similar distances,
-    # allowing for some tolerance due to different optimization methods
+    # Check that our implementation does not end up further away than scipy, allowing for
+    # some tolerance due to different optimization methods. It can end up closer, as there
+    # might be several local minima on a curved cell.
     diff_scifem = closest_point - points
     dist_scifem = 0.5 * np.sum(diff_scifem**2, axis=1)
     diff_scipy = result_scipy - points
     dist_scipy = 0.5 * np.sum(diff_scipy**2, axis=1)
-    np.testing.assert_allclose(dist_scifem, dist_scipy, atol=50 * tol_dist, rtol=1e-6)
+    assert np.all(dist_scifem <= dist_scipy * (1 + 1e-6) + 50 * tol_dist)
 
     for coord in closest_ref:
         # Check that we are within the bounds of the simplex
         ref_proj = project_onto_simplex(coord)
         np.testing.assert_allclose(ref_proj, coord)
+
+
+def create_irregular_cell(
+    cell_type: str, order: int, scale: float = 1.0, dtype: npt.DTypeLike = np.float64
+) -> dolfinx.mesh.Mesh:
+    """Create a mesh of a single, irregular cell of size `scale`, that is curved if `order > 1`.
+
+    Cells of dimension one and two are embedded in a space that is one dimension higher.
+    """
+    reference_nodes = basix.create_element(
+        basix.ElementFamily.P,
+        getattr(basix.CellType, cell_type),
+        order,
+        basix.LagrangeVariant.gll_warped,
+    ).points
+    num_nodes, tdim = reference_nodes.shape
+    gdim = min(tdim + 1, 3)
+    nodes = np.zeros((num_nodes, gdim))
+    nodes[:, :tdim] = reference_nodes
+    nodes += 0.1 * np.random.RandomState(3).rand(num_nodes, gdim)
+    return dolfinx.mesh.create_mesh(
+        MPI.COMM_SELF,
+        cells=np.arange(num_nodes, dtype=np.int64).reshape(1, -1),
+        x=(scale * nodes).astype(dtype),
+        e=ufl.Mesh(basix.ufl.element("Lagrange", cell_type, order, shape=(gdim,), dtype=dtype)),
+    )
+
+
+def push_forward(mesh: dolfinx.mesh.Mesh, reference_points: npt.NDArray, derivatives: int = 0):
+    """Tabulate the coordinate map (and its derivatives) of the first cell of the mesh."""
+    element = mesh.ufl_domain().ufl_coordinate_element().sub_elements[0]
+    nodes = mesh.geometry.x[fenicsx_compat.dofmap(mesh)[0]][:, : mesh.geometry.dim]
+    return element.tabulate(derivatives, reference_points) @ nodes
+
+
+@pytest.mark.parametrize("project", [closest_point_projection, _closest_point_projection])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_default_tolerances(dtype, project):
+    mesh = create_irregular_cell("tetrahedron", 1, dtype=dtype)
+    reference_point = np.array([[0.1, 0.2, 0.3]], dtype=dtype)
+    point = push_forward(mesh, reference_point)[0].astype(dtype)
+
+    closest_point, closest_ref = project(mesh, np.zeros(1, dtype=np.int32), point)
+
+    # The point is inside the cell, and is therefore its own projection
+    tol = 10 * np.sqrt(np.finfo(dtype).eps)
+    np.testing.assert_allclose(closest_point, point, atol=tol)
+    np.testing.assert_allclose(closest_ref, reference_point, atol=tol)
+
+
+@pytest.mark.parametrize("project", [closest_point_projection, _closest_point_projection])
+@pytest.mark.parametrize("scale", [1e-4, 1e-3, 1e-2, 1e3])
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize(
+    "cell_type", ["interval", "triangle", "quadrilateral", "tetrahedron", "hexahedron"]
+)
+def test_projection_is_independent_of_length_unit(cell_type, order, scale, project):
+    """Scaling the cell and the points should not change the reference coordinates."""
+    unit_mesh = create_irregular_cell(cell_type, order)
+    mesh = create_irregular_cell(cell_type, order, scale=scale)
+    tdim, gdim = mesh.topology.dim, mesh.geometry.dim
+
+    # Points on the cell, close to the cell and away from it
+    rand = np.random.RandomState(5)
+    num_points = 30
+    reference_points = rand.dirichlet(np.ones(tdim + 1), num_points)[:, :tdim]
+    offset = rand.normal(size=(num_points, gdim))
+    points_on_cell = push_forward(unit_mesh, reference_points)[0]
+    points = np.vstack([points_on_cell, points_on_cell + 0.1 * offset, points_on_cell + offset])
+    cells = np.zeros(len(points), dtype=np.int32)
+
+    tol_x = 1e-8
+    # The tolerance on the distance is the only one that has a length unit
+    options = {"tol_x": tol_x, "tol_dist": 0.0}
+    unit_closest, unit_ref = project(unit_mesh, cells, points, **options)
+    closest, ref = project(mesh, cells, scale * points, **options)
+
+    np.testing.assert_allclose(ref, unit_ref, atol=10 * tol_x)
+    np.testing.assert_allclose(closest / scale, unit_closest, atol=10 * tol_x)
+    if order == 1:
+        # The projection onto a curved cell might have several local minima
+        np.testing.assert_allclose(closest[:num_points] / scale, points_on_cell, atol=100 * tol_x)
+
+
+@pytest.mark.parametrize("project", [closest_point_projection, _closest_point_projection])
+@pytest.mark.parametrize("distance", [1.0, 10.0, 1e3])
+@pytest.mark.parametrize("scale", [1e-3, 1.0])
+def test_distant_point_curved_cell(scale, distance, project):
+    """The decrease of the distance is much smaller than the distance itself for these points."""
+    mesh = create_irregular_cell("triangle", 2, scale=scale)
+    center = push_forward(mesh, np.array([[1 / 3, 1 / 3]]))[0]
+    direction = np.random.RandomState(4).normal(size=(100, 3))
+    direction /= np.linalg.norm(direction, axis=1).reshape(-1, 1)
+    points = center + distance * scale * direction
+
+    _, closest_ref = project(mesh, np.zeros(len(points), dtype=np.int32), points)
+
+    # At a minimum, a projected step along the negative gradient does not move the point
+    surface_points, *tangents = push_forward(mesh, closest_ref, derivatives=1)
+    J = np.stack(tangents, axis=-1)
+    gradient = np.einsum("pij,pi->pj", J, surface_points - points)
+    # Largest eigenvalue of the Hessian for a point at this distance
+    hessian_scale = (1 + distance) * scale**2
+    for x, g in zip(closest_ref, gradient):
+        np.testing.assert_allclose(project_onto_simplex(x - g / hessian_scale), x, atol=1e-6)

@@ -189,9 +189,6 @@ std::tuple<std::vector<T>, std::vector<T>> closest_point_projection(
     std::span<const T> points, T tol_x, T tol_dist, T tol_grad,
     std::size_t max_iter, std::size_t max_ls_iter, std::size_t num_threads)
 {
-  constexpr T eps = std::numeric_limits<T>::epsilon();
-  constexpr T roundoff_tol = 100 * eps;
-
 #if DOLFINX_VERSION_MINOR >= 11
   const dolfinx::fem::CoordinateElement<T>& cmap
       = mesh.geometry().cmaps().front();
@@ -237,6 +234,7 @@ std::tuple<std::vector<T>, std::vector<T>> closest_point_projection(
     std::array<T, tdim> x_k;
     std::array<T, tdim> x_old;
     std::array<T, gdim> diff;
+    std::array<T, gdim> X_phys_k;
     std::array<T, gdim * tdim> J_buffer;
     std::array<T, tdim> gradient;
     std::array<T, tdim> x_new;
@@ -271,6 +269,7 @@ std::tuple<std::vector<T>, std::vector<T>> closest_point_projection(
 
       // Update Initial guess
       std::ranges::copy(initial_guess, x_k.begin());
+      T alpha = 0;
       for (std::size_t k = 0; k < max_iter; k++)
       {
         for (std::size_t l = 0; l < tdim; ++l)
@@ -285,6 +284,7 @@ std::tuple<std::vector<T>, std::vector<T>> closest_point_projection(
                                                          cell_geometry, phi);
 
         // Compute objective function (squared distance to point)/2
+        std::ranges::copy(X_phys_buffer, X_phys_k.begin());
         T current_dist_sq = 0;
         for (std::size_t d = 0; d < gdim; ++d)
         {
@@ -306,24 +306,29 @@ std::tuple<std::vector<T>, std::vector<T>> closest_point_projection(
           for (std::size_t m = 0; m < tdim; ++m)
             gradient[m] += J(l, m) * diff[l];
 
-        // Check for convergence in gradient norm, scaled by Jacobian to account
-        // for stretching of the reference space
-        T jac_norm = 0;
+        // Check for convergence in gradient norm. Both the gradient and the
+        // squared Jacobian norm scale with the square of the cell size, which
+        // makes the check independent of the length unit of the mesh.
+        // The check includes equality, as both are zero if the Jacobian is.
+        T jac_norm_sq = 0;
         for (std::size_t l = 0; l < tdim * gdim; l++)
-          jac_norm += J_buffer[l] * J_buffer[l];
-        T scaled_tol_grad = tol_grad * tol_grad * std::max(jac_norm, T(1));
+          jac_norm_sq += J_buffer[l] * J_buffer[l];
         T g_squared = 0;
         for (std::size_t l = 0; l < tdim; ++l)
           g_squared += gradient[l] * gradient[l];
-        if (g_squared < scaled_tol_grad)
+        if (std::sqrt(g_squared) <= tol_grad * jac_norm_sq)
         {
           break;
         }
 
         // Goldstein-Polyak-Levitin Projected Line Search
         // Bertsekas (1976) Eq. (14) - Armijo Rule along the Projection Arc
+        // The first step is 1 / |J|_F^2, as the gradient scales with the square
+        // of the cell size. It is at most 1 / lambda_max(J^T J), and thus short
+        // enough on an affine cell. Later steps start from twice the last
+        // accepted one, to use longer steps wherever the cell admits them.
         bool target_reached = false;
-        T alpha = 1.0;
+        alpha = (k == 0) ? 1 / jac_norm_sq : 2 * alpha;
         for (std::size_t ls_iter = 0; ls_iter < max_ls_iter; ++ls_iter)
         {
           // Take projected gradient step
@@ -341,14 +346,21 @@ std::tuple<std::vector<T>, std::vector<T>> closest_point_projection(
           dolfinx::fem::CoordinateElement<T>::push_forward(surface_point,
                                                            cell_geometry, phi);
 
-          // Compute objective function (squared distance to point)/2
+          // Compute objective function (squared distance to point)/2, and its
+          // change f(x_new) - f(x_k). The change is computed from the
+          // displacement of the surface point, as the difference between the
+          // two squared distances is lost in round-off when it is small
+          // compared to the distances themselves.
           T new_sq_dist = 0;
+          T change = 0;
           for (std::size_t l = 0; l < gdim; ++l)
           {
-            diff[l] = X_phys_buffer[l] - target_point[l];
-            new_sq_dist += diff[l] * diff[l];
+            const T diff_new = X_phys_buffer[l] - target_point[l];
+            new_sq_dist += diff_new * diff_new;
+            change += (X_phys_buffer[l] - X_phys_k[l]) * (diff_new + diff[l]);
           }
           new_sq_dist *= 0.5;
+          change *= 0.5;
 
           // If we are close enough to the targetpoint we terminate the
           // linesearch, even if the Armijo condition is not satisfied, to avoid
@@ -363,11 +375,17 @@ std::tuple<std::vector<T>, std::vector<T>> closest_point_projection(
           // f(x_new) <= f(x_k) + sigma * grad_f(x_k)^T * (x_new - x_k)
           // Note: g is grad_f(x_k)
           // Size of step after projecting back to boundary
+          // A step shorter than tol_x is always accepted, as it ends the
+          // iterations below.
           T grad_dot_step = 0;
+          T step_sq = 0;
           for (std::size_t d = 0; d < tdim; ++d)
-            grad_dot_step += gradient[d] * (x_new[d] - x_k[d]);
-          if (new_sq_dist
-              <= current_dist_sq + sigma * grad_dot_step + roundoff_tol)
+          {
+            const T step = x_new[d] - x_k[d];
+            grad_dot_step += gradient[d] * step;
+            step_sq += step * step;
+          }
+          if (change <= sigma * grad_dot_step || step_sq < tol_x * tol_x)
           {
             break;
           }
